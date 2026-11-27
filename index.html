@@ -289,6 +289,8 @@ table.g td input{min-width:64px}
 .cprev textarea{width:100%;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre;resize:vertical;min-height:0}
 .cprev p{margin:6px 0 0;font-size:12px;color:var(--ink2)}
 .build{margin:12px 10px 0;font-size:11px;color:var(--ink2)}
+input.invalid,:root[data-theme="light"] input.invalid{border-color:var(--crit);background:color-mix(in srgb,var(--crit) 8%,var(--surface));outline:1px solid var(--crit)}
+#limerr{margin:10px 0 0;font-weight:700}
 </style>
 </head>
 <body>
@@ -305,7 +307,7 @@ table.g td input{min-width:64px}
     <li><a href="#table" data-v="table"><span class="no">7</span>데이터 표</a></li>
   </ul>
   <div class="sidestat" id="sidestat" aria-live="polite"></div>
-  <div class="build">버전 27 · 한국어/中文 지원</div>
+  <div class="build">버전 30 · 관리한계 순서·한글 설명</div>
   <div class="themebox" role="group" aria-label="언어">
     <div class="k">언어</div>
     <div class="seg">
@@ -361,10 +363,11 @@ table.g td input{min-width:64px}
         <div class="lim">
           <div><label for="lsl">규격 하한 (LSL)</label><input id="lsl" type="text" inputmode="decimal" autocomplete="off"></div>
           <div><label for="usl">규격 상한 (USL)</label><input id="usl" type="text" inputmode="decimal" autocomplete="off"></div>
-          <div><label for="ucl">UCL</label><input id="ucl" type="text" inputmode="decimal" autocomplete="off"></div>
-          <div><label for="lcl">LCL</label><input id="lcl" type="text" inputmode="decimal" autocomplete="off"></div>
+          <div><label for="lcl">관리 하한 (LCL)</label><input id="lcl" type="text" inputmode="decimal" autocomplete="off"></div>
+          <div><label for="ucl">관리 상한 (UCL)</label><input id="ucl" type="text" inputmode="decimal" autocomplete="off"></div>
           <div><label for="cl">CL (중심선) · 자동</label><input id="cl" type="text" inputmode="decimal" autocomplete="off" readonly tabindex="-1" placeholder="(UCL+LCL)/2" title="UCL과 LCL을 입력하면 (UCL+LCL)/2로 자동 계산됩니다"></div>
         </div>
+        <div id="limerr" class="note err" role="alert" hidden></div>
         <div class="allrow"><button type="button" class="primary" id="allToTbl">표에 모두 입력</button><span class="tmsg" id="tm-all" aria-live="polite"></span></div>
       </div>
       <div class="in-opts">
@@ -506,6 +509,7 @@ function capIdx(u,l,m,s){
   var c=[pl,pu].filter(isFinite);
   return {p:p,pl:pl,pu:pu,pk:c.length?Math.min.apply(null,c):NaN};
 }
+function limErr(msg,fields){ var e=new Error(msg); e.limit=true; e.fields=fields; return e; }
 function analyze(P,opt){
   opt=opt||{};
   var x=P.vals, n=x.length, notes=P.notes.slice();
@@ -537,11 +541,11 @@ function analyze(P,opt){
   var L=man.lsl?opt.lsl:P.lim.lsl, U=man.usl?opt.usl:P.lim.usl;
   if(!isFinite(L)&&!isFinite(U)) notes.push('LSL·USL이 없어 공정능력 지수는 계산하지 못했습니다. 관리도만 표시합니다.');
   else if(!isFinite(L)||!isFinite(U)) notes.push('LSL 또는 USL 한쪽만 있어 한쪽 지수(PPL 또는 PPU, CPL 또는 CPU)만 계산했습니다.');
-  if(isFinite(L)&&isFinite(U)&&L>=U) throw new Error('LSL('+L+')이 USL('+U+')보다 작아야 합니다.');
+  if(isFinite(L)&&isFinite(U)&&L>=U) throw limErr('USL('+U+')이 LSL('+L+')보다 작거나 같습니다. 규격 상한(USL)은 규격 하한(LSL)보다 커야 합니다.',['lsl','usl']);
   if(N<20) notes.push('측정값이 '+N+'개로 적습니다. 지수의 신뢰도를 위해 보통 20~25개 이상을 권장합니다.');
   if(sd===0||sw===0) notes.push('모든 측정값이 같거나 이동범위가 0이라 표준편차가 0입니다. 지수는 계산할 수 없습니다.');
   var ucl=man.ucl?opt.ucl:P.lim.ucl, cl=man.cl?opt.cl:P.lim.cl, lcl=man.lcl?opt.lcl:P.lim.lcl, limAuto=false;
-  if(isFinite(ucl)&&isFinite(lcl)&&lcl>=ucl) throw new Error('LCL('+lcl+')이 UCL('+ucl+')보다 작아야 합니다.');
+  if(isFinite(ucl)&&isFinite(lcl)&&lcl>=ucl) throw limErr('UCL('+ucl+')이 LCL('+lcl+')보다 작거나 같습니다. 관리 상한(UCL)은 관리 하한(LCL)보다 커야 합니다.',['ucl','lcl']);
   if(!isFinite(ucl)||!isFinite(lcl)||!isFinite(cl)){
     var w=3*swAuto;
     if(!isFinite(cl)) cl=xmean; if(!isFinite(ucl)) ucl=xmean+w; if(!isFinite(lcl)) lcl=xmean-w;
@@ -667,6 +671,13 @@ function gridText(){
   return lines.join('\n');
 }
 var S={res:null,hl:[]};
+var LIMERR='';
+function clearLimErr(){ LIMERR=''; var b=$('limerr'); if(b){ b.hidden=true; b.textContent=''; } ['lsl','usl','ucl','lcl'].forEach(function(k){ var i=$(k); if(i){ i.classList.remove('invalid'); i.removeAttribute('aria-invalid'); } }); }
+function setLimErr(e){
+  clearLimErr(); LIMERR=e.message;
+  var b=$('limerr'); b.textContent=e.message; b.hidden=false;
+  (e.fields||[]).forEach(function(k){ var i=$(k); if(i&&i.value.trim()!==''){ i.classList.add('invalid'); i.setAttribute('aria-invalid','true'); } });
+}
 var tip=$('tip');
 
 function readOpts(){
@@ -699,6 +710,7 @@ function loadState(){
 function run(nav){
   S.hl=[];
   saveState();
+  clearLimErr();
   try{
     var P=parse(gridText());
     ['lsl','usl','ucl','cl','lcl'].forEach(function(k){
@@ -712,7 +724,7 @@ function run(nav){
     if(ign.length) R.notes.push('표에 '+ign.join('·')+' 값이 있어 표의 값을 사용했습니다. 입력칸의 값은 표의 해당 열이 비어 있을 때만 적용됩니다.');
     S.res=R; showMsg(R.notes,false); render(); if(nav===true) go('summary');
   }catch(e){
-    S.res=null; renderEmpty(); showMsg([e.message],true); if(nav===true) go('input');
+    S.res=null; if(e.limit) setLimErr(e); renderEmpty(); showMsg([e.message],true); if(nav===true) go('input');
   }
 }
 
@@ -762,13 +774,13 @@ var VIEWS={input:'데이터 입력',summary:'요약',indices:'공정능력 지�
 function viewEl(n){ return $('v-'+n); }
 function setView(n,html){ viewEl(n).innerHTML='<header><h1 class="pt" tabindex="-1">'+VIEWS[n]+'</h1></header>'+html; }
 function renderEmpty(){
-  var e='<div class="card empty"><p>표시할 결과가 없습니다. 데이터를 붙여넣고 실행을 누르세요.</p><button type="button" data-go="input">데이터 입력으로 이동</button></div>';
+  var e=LIMERR?('<div class="card empty"><div class="note err" role="alert">'+esc(LIMERR)+'</div><button type="button" data-go="input">데이터 입력으로 이동</button></div>'):'<div class="card empty"><p>표시할 결과가 없습니다. 데이터를 붙여넣고 실행을 누르세요.</p><button type="button" data-go="input">데이터 입력으로 이동</button></div>';
   ['summary','indices','hist','ctrl','imr','table'].forEach(function(n){ setView(n,e); });
   updateSide();
 }
 function updateSide(){
   var R=S.res, box=$('sidestat'), b=$('b-ctrl');
-  if(!R){ box.innerHTML='<div class="k">현재 데이터</div><div>없음</div>'; b.hidden=true; return; }
+  if(!R){ box.innerHTML='<div class="k">현재 데이터</div>'+(LIMERR?'<div class="sv bad">입력 오류</div>':'<div>없음</div>'); b.hidden=true; return; }
   var v=verdict(R);
   box.innerHTML='<div class="k">현재 데이터</div><div>N <b>'+R.N+'</b> · Ppk <b>'+fmt(R.ov.pk,2)+'</b></div><div class="sv '+v.cls+'">'+esc(v.t.replace(/\s*\(.*\)$/,''))+'</div>';
   b.hidden=!R.ooc; b.textContent='이탈 '+R.ooc;
@@ -1301,7 +1313,7 @@ document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&!$('imgdlg
 /* ---------- 이벤트 ---------- */
 $('run').addEventListener('click',function(){ run(true); });
 $('sample').addEventListener('click',function(){ setGrid(SAMPLE_ROWS); run(true); });
-$('clear').addEventListener('click',function(){ setGrid([blankRow(),blankRow(),blankRow(),blankRow(),blankRow()]); $('msg').innerHTML=''; S.res=null; S.hl=[]; renderEmpty(); saveState(); focusCell(0,0); });
+$('clear').addEventListener('click',function(){ clearLimErr(); setGrid([blankRow(),blankRow(),blankRow(),blankRow(),blankRow()]); $('msg').innerHTML=''; S.res=null; S.hl=[]; renderEmpty(); saveState(); focusCell(0,0); });
 $('addrow').addEventListener('click',function(){ G.push(blankRow()); renderGrid([G.length-1,0]); });
 var gb=$('gbody');
 gb.addEventListener('input',function(e){
@@ -1568,8 +1580,8 @@ var LANG='ko', ORIG=(typeof WeakMap!=='undefined')?new WeakMap():null, ZOBS=null
 var ZE={
  '공정능력 계산기':'过程能力计算器','공정능력 · 관리도 계산기':'过程能力 · 控制图计算器',
  '데이터 입력':'数据输入','요약':'汇总','공정능력 지수':'过程能力指数','히스토그램':'直方图','X-bar 관리도':'X-bar 控制图','I-MR 관리도':'I-MR 控制图','I-MR-R 관리도':'I-MR-R 控制图','데이터 표':'数据表',
- '화면 메뉴':'页面菜单','현재 데이터':'当前数据','없음':'无','화면 배경':'页面背景','언어':'语言','☀ 흰색':'☀ 白色','☾ 검은색':'☾ 黑色','한국어':'한국어',
- '버전 27 · 한국어/中文 지원':'版本 27 · 支持韩语/中文','데이터 입력으로 이동':'前往数据输入',
+ '화면 메뉴':'页面菜单','현재 데이터':'当前数据','입력 오류':'输入错误','없음':'无','화면 배경':'页面背景','언어':'语言','☀ 흰색':'☀ 白色','☾ 검은색':'☾ 黑色','한국어':'한국어',
+ '버전 30 · 관리한계 순서·한글 설명':'版本 30 · 控制限顺序与中文说明','데이터 입력으로 이동':'前往数据输入',
  '표시할 결과가 없습니다. 데이터를 붙여넣고 실행을 누르세요.':'没有可显示的结果。请粘贴数据后点击“运行”。',
  'Lot별 측정값과 규격·관리 한계를 붙여넣고 실행을 누르면 요약, 공정능력 지수, 히스토그램, X-bar 관리도, 데이터 표를 왼쪽 메뉴에서 골라 볼 수 있습니다.':'粘贴各批次(Lot)的测量值以及规格·控制限后点击“运行”，即可在左侧菜单中查看汇总、过程能力指数、直方图、X-bar 控制图和数据表。',
  '측정값':'测量值','전체 선택':'全选','삭제':'删除','V1~V3 값을 넣으면 평균으로 자동 계산됩니다':'输入 V1~V3 的值后自动按平均值计算','V1~V3의 평균 (자동 계산)':'V1~V3 的平均值（自动计算）',
@@ -1578,7 +1590,7 @@ var ZE={
  '엑셀에서 표를 복사한 뒤 맨 위 Lot 칸을 클릭하고 Ctrl+V 하세요. 제목 줄이 있어도 자동으로 건너뜁니다. 칸에 직접 입력해도 됩니다. V1·V2·V3 열에 값을 넣으면 측정값은 그 평균으로 자동 계산됩니다(자동 계산된 칸은 직접 고칠 수 없습니다). 표에 직접 입력한 값이 항상 우선하고, 표의 해당 열이 비어 있으면 아래 규격·관리한계 칸의 값이 계산에 쓰입니다. 마우스로 드래그하면 여러 칸이 선택되고, Ctrl+C로 복사하거나 Delete로 지울 수 있습니다. 행 번호나 열 이름을 누르면 행 전체·열 전체가 선택됩니다.':'从 Excel 复制表格后，点击最上方的 Lot 单元格并按 Ctrl+V 粘贴。带标题行也会自动识别。也可以直接在单元格中输入。在 V1·V2·V3 列输入值后，测量值会自动按其平均值计算（自动计算的单元格不能手动修改）。表中直接输入的值始终优先；若表中对应列为空，则使用下方规格·控制限输入框中的值进行计算。用鼠标拖动可选中多个单元格，按 Ctrl+C 复制，按 Delete 清除。点击行号或列名可选中整行或整列。',
  '규격·관리 한계와 옵션':'规格·控制限与选项','규격·관리 한계 직접 입력':'手动输入规格·控制限',
  '표의 해당 열이 비어 있을 때만 이 칸의 값이 쓰입니다. 표에 값이 있으면 표 값이 우선합니다. CL은 (UCL+LCL)/2로 자동 계산됩니다. [표에 모두 입력]을 누르면 입력한 값들이 표의 해당 열에 한 번에 채워집니다.':'仅当表中对应列为空时才使用此处的值；表中有值时以表中的值为准。CL 按 (UCL+LCL)/2 自动计算。点击 [全部填入表格] 会把输入的值一次性填入表中对应列。',
- '규격 하한 (LSL)':'规格下限 (LSL)','규격 상한 (USL)':'规格上限 (USL)','CL (중심선) · 자동':'CL (中心线) · 自动','UCL과 LCL을 입력하면 (UCL+LCL)/2로 자동 계산됩니다':'输入 UCL 和 LCL 后按 (UCL+LCL)/2 自动计算','표에 모두 입력':'全部填入表格',
+ '관리 하한 (LCL)':'控制下限 (LCL)','관리 상한 (UCL)':'控制上限 (UCL)','규격 하한 (LSL)':'规格下限 (LSL)','규격 상한 (USL)':'规格上限 (USL)','CL (중심선) · 자동':'CL (中心线) · 自动','UCL과 LCL을 입력하면 (UCL+LCL)/2로 자동 계산됩니다':'输入 UCL 和 LCL 后按 (UCL+LCL)/2 自动计算','표에 모두 입력':'全部填入表格',
  '목표값 (선택, Cpm 계산용)':'目标值 (可选，用于计算 Cpm)','예: -1.30':'例如：-1.30','군내 표준편차 직접 입력 (선택)':'直接输入组内标准差 (可选)','비우면 이동범위로 계산':'留空则按移动极差计算','히스토그램 구간 폭 (선택)':'直方图组距 (可选)','비우면 자동':'留空则自动','히스토그램 보기 범위':'直方图显示范围','규격 전체 (Minitab 방식)':'规格全范围 (Minitab 方式)','데이터 확대':'放大数据',
  '측정값이 있는 행이 없습니다.':'没有含测量值的行。','입력한 값이 없습니다.':'没有输入任何值。',
  '입력 내용은 이 브라우저에 자동 저장됩니다':'输入内容会自动保存在此浏览器中','이전에 입력한 데이터를 불러왔습니다':'已载入之前输入的数据','초기화했습니다 (빈 상태로 저장됨)':'已重置（以空白状态保存）','이 환경에서는 저장이 막혀 있어 새로고침하면 입력이 사라집니다':'当前环境无法保存，刷新后输入内容将丢失',
@@ -1645,8 +1657,8 @@ var ZR=[
  [/측정값이 숫자가 아닌 (\d+)개 행은 제외했습니다\./g,'已排除测量值不是数字的 $1 行。'],
  [/(\S+) 값이 행마다 달라서 첫 값\((.+?)\)을 사용했습니다\./g,'$1 的值在各行不同，使用了第一个值 ($2)。'],
  [/측정값이 2개 이상 있어야 표준편차를 계산할 수 있습니다\. 지금은 (\d+)개입니다\./g,'至少需要 2 个测量值才能计算标准差，目前只有 $1 个。'],
- [/LSL\((.+?)\)이 USL\((.+?)\)보다 작아야 합니다\./g,'LSL ($1) 必须小于 USL ($2)。'],
- [/LCL\((.+?)\)이 UCL\((.+?)\)보다 작아야 합니다\./g,'LCL ($1) 必须小于 UCL ($2)。'],
+ [/USL\((.+?)\)이 LSL\((.+?)\)보다 작거나 같습니다\. 규격 상한\(USL\)은 규격 하한\(LSL\)보다 커야 합니다\./g,'USL ($1) 小于或等于 LSL ($2)。规格上限 (USL) 必须大于规格下限 (LSL)。'],
+ [/UCL\((.+?)\)이 LCL\((.+?)\)보다 작거나 같습니다\. 관리 상한\(UCL\)은 관리 하한\(LCL\)보다 커야 합니다\./g,'UCL ($1) 小于或等于 LCL ($2)。控制上限 (UCL) 必须大于控制下限 (LCL)。'],
  [/측정값이 (\d+)개로 적습니다\. 지수의 신뢰도를 위해 보통 20~25개 이상을 권장합니다\./g,'测量值仅有 $1 个，偏少。为保证指数的可靠性，通常建议 20~25 个以上。'],
  [/표본 N은 V1~V3 개별 값 (\d+)개 기준입니다\. 평균·표준편차·공정능력 지수·히스토그램·PPM은 이 (\d+)개로 계산하고, X-bar·I-MR 관리도는 Lot\(행\)별 평균 (\d+)점으로 그립니다\. 군내 표준편차는 부분군\(V1~V3\) 합동 표준편차 ÷ c4입니다\./g,'样本 N 按 V1~V3 的单个值共 $1 个计算。均值、标准差、过程能力指数、直方图和 PPM 都用这 $2 个值计算；X-bar·I-MR 控制图则按每个 Lot(行)的平均值共 $3 个点绘制。组内标准差为子组(V1~V3)合并标准差 ÷ c4。'],
  [/표에 (.+?) 값이 있어 표의 값을 사용했습니다\. 입력칸의 값은 표의 해당 열이 비어 있을 때만 적용됩니다\./g,'表中已有 $1 的值，使用了表中的值。输入框中的值仅在表中对应列为空时才会生效。'],
@@ -1738,7 +1750,7 @@ $('reset').addEventListener('click',function(){
     b.classList.add('armed'); b.textContent='한 번 더 누르면 모두 지웁니다';
     rsT=setTimeout(disarm,4000); return;
   }
-  disarm();
+  disarm(); clearLimErr();
   setGrid([blankRow(),blankRow(),blankRow(),blankRow(),blankRow()]);
   optIds().forEach(function(k){ $(k).value=''; });
   $('view').selectedIndex=0;
